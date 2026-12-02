@@ -12,10 +12,22 @@
 #include "fsl_ctimer.h"
 #include "fsl_debug_console.h"
 #include "fsl_lpadc.h"
+#include "fsl_gpio.h"
+#include "fsl_inputmux.h"
 #include "park_logic.h"
+
+#define TRIG 1U
 
 /* Variables de temporizacion */
 static volatile uint32_t ms;
+
+/* Variables del sensor ultrasonico */
+static volatile uint32_t rise, pulse;
+static volatile uint8_t echo_state;
+
+static uint32_t mm, ping_at;
+static unsigned failures;
+static bool valid, fault;
 
 /* Variables del ADC */
 static uint32_t adc_sum;
@@ -23,7 +35,7 @@ static unsigned adc_n;
 static unsigned threshold = 30U;
 static bool adc_pending;
 
-/* Interrupcion del temporizador */
+/* Interrupcion periodica de 1 ms */
 static void tick(uint32_t flags)
 {
     (void)flags;
@@ -32,12 +44,44 @@ static void tick(uint32_t flags)
 
 static ctimer_callback_t tick_cb = tick;
 
-/* Configuracion del temporizador CTIMER2 */
+/* Captura de los flancos de la senal ECHO */
+static void echo_cb(uint32_t flags)
+{
+    (void)flags;
+
+    uint32_t t = CTIMER_GetCaptureValue(
+        CTIMER0, kCTIMER_Capture_0);
+
+    if (echo_state == 1U)
+    {
+        rise = t;
+        echo_state = 2U;
+
+        CTIMER_EnableRisingEdgeCapture(
+            CTIMER0, kCTIMER_Capture_0, false);
+
+        CTIMER_EnableFallingEdgeCapture(
+            CTIMER0, kCTIMER_Capture_0, true);
+    }
+    else if (echo_state == 2U)
+    {
+        pulse = t - rise;
+        echo_state = 3U;
+
+        CTIMER_EnableFallingEdgeCapture(
+            CTIMER0, kCTIMER_Capture_0, false);
+    }
+}
+
+static ctimer_callback_t capture_cb = echo_cb;
+
+/* Configuracion de temporizadores */
 static void timers_init(void)
 {
     ctimer_config_t c;
     ctimer_match_config_t match = {0};
 
+    /* CTIMER2: base de tiempo de 1 ms */
     CLOCK_AttachClk(kFRO_HF_to_CTIMER2);
     CLOCK_SetClockDiv(kCLOCK_DivCTIMER2, 1U);
 
@@ -61,6 +105,38 @@ static void timers_init(void)
 
     EnableIRQ(CTIMER2_IRQn);
     CTIMER_StartTimer(CTIMER2);
+
+    /* CTIMER0: captura del sensor ultrasonico */
+    CLOCK_AttachClk(kFRO_HF_to_CTIMER0);
+    CLOCK_SetClockDiv(kCLOCK_DivCTIMER0, 1U);
+
+    RESET_ReleasePeripheralReset(
+        kCTIMER0_RST_SHIFT_RSTn);
+
+    CLOCK_EnableClock(kCLOCK_GateINPUTMUX0);
+
+    RESET_ReleasePeripheralReset(
+        kINPUTMUX0_RST_SHIFT_RSTn);
+
+    /* Entrada ECHO correspondiente al pin P1_14 */
+    INPUTMUX_AttachSignal(
+        INPUTMUX0, 0U,
+        kINPUTMUX_CtimerInp10ToTimer0Captsel);
+
+    CTIMER_GetDefaultConfig(&c);
+
+    /* Resolucion de captura de 1 microsegundo */
+    c.prescale =
+        CLOCK_GetCTimerClkFreq(0U) / 1000000U - 1U;
+
+    CTIMER_Init(CTIMER0, &c);
+
+    CTIMER_RegisterCallBack(
+        CTIMER0, &capture_cb,
+        kCTIMER_SingleCallback);
+
+    EnableIRQ(CTIMER0_IRQn);
+    CTIMER_StartTimer(CTIMER0);
 }
 
 /* Inicializacion del ADC1 */
@@ -85,7 +161,6 @@ static void adc_init(void)
 
     LPADC_Init(ADC1, &c);
 
-    /* Calibracion del ADC */
 #if defined(FSL_FEATURE_LPADC_HAS_CTRL_CALOFS) && FSL_FEATURE_LPADC_HAS_CTRL_CALOFS
     LPADC_DoOffsetCalibration(ADC1);
 #endif
@@ -95,7 +170,6 @@ static void adc_init(void)
     LPADC_DoAutoCalibration(ADC1);
 #endif
 
-    /* Configuracion del canal analogico 8 */
     LPADC_GetDefaultConvCommandConfig(&cmd);
 
     cmd.channelNumber = 8U;
@@ -104,7 +178,6 @@ static void adc_init(void)
 
     LPADC_SetConvCommandConfig(ADC1, 1U, &cmd);
 
-    /* Disparo de conversion por software */
     LPADC_GetDefaultConvTriggerConfig(&trig);
 
     trig.targetCommandId = 1U;
@@ -134,7 +207,6 @@ static void adc_service(uint32_t now)
             adc_pending = false;
             adc_sum += r.convValue;
 
-            /* Promedio de ocho muestras */
             if (++adc_n == 8U)
             {
                 threshold =
@@ -146,7 +218,6 @@ static void adc_service(uint32_t now)
         }
     }
 
-    /* Nueva conversion cada 12 ms */
     if (!adc_pending &&
         (uint32_t)(now - last) >= 12U)
     {
@@ -154,6 +225,94 @@ static void adc_service(uint32_t now)
         adc_pending = true;
 
         LPADC_DoSoftwareTrigger(ADC1, 1U);
+    }
+}
+
+/* Servicio periodico del sensor ultrasonico */
+static void sonar_service(uint32_t now)
+{
+    /* Procesamiento del pulso recibido */
+    if (echo_state == 3U)
+    {
+        uint32_t p = pulse;
+        echo_state = 0U;
+
+        if (p >= 100U && p <= 30000U)
+        {
+            /* Temperatura provisional de 20 grados */
+            mm = park_distance(p, 2000);
+
+            valid = true;
+            failures = 0U;
+        }
+        else
+        {
+            valid = false;
+
+            if (failures < 5U)
+            {
+                ++failures;
+            }
+        }
+    }
+
+    /* Tiempo maximo de espera de ECHO */
+    if ((echo_state == 1U || echo_state == 2U) &&
+        (uint32_t)(now - ping_at) >= 30U)
+    {
+        DisableIRQ(CTIMER0_IRQn);
+
+        if (echo_state != 3U)
+        {
+            echo_state = 0U;
+
+            CTIMER0->CCR = 0U;
+            CTIMER0->IR = 1UL << 4U;
+
+            valid = false;
+
+            if (failures < 5U)
+            {
+                ++failures;
+            }
+        }
+
+        EnableIRQ(CTIMER0_IRQn);
+    }
+
+    /* Nueva medicion cada 70 ms */
+    if (echo_state == 0U &&
+        (uint32_t)(now - ping_at) >= 70U)
+    {
+        ping_at = now;
+
+        DisableIRQ(CTIMER0_IRQn);
+
+        CTIMER0->CCR = 0U;
+        CTIMER0->IR = 1UL << 4U;
+
+        echo_state = 1U;
+
+        CTIMER_SetupCapture(
+            CTIMER0,
+            kCTIMER_Capture_0,
+            kCTIMER_Capture_RiseEdge,
+            true);
+
+        EnableIRQ(CTIMER0_IRQn);
+
+        /* Generacion del pulso TRIG de 12 us */
+        GPIO_PinWrite(GPIO3, TRIG, 1U);
+
+        SDK_DelayAtLeastUs(12U, SystemCoreClock);
+
+        GPIO_PinWrite(GPIO3, TRIG, 0U);
+    }
+
+    /* Deteccion de cinco mediciones fallidas */
+    if (failures >= 5U)
+    {
+        fault = true;
     }
 }
 
@@ -173,16 +332,20 @@ int main(void)
     {
         uint32_t now = ms;
 
+        sonar_service(now);
         adc_service(now);
 
-        /* Reporte temporal cada segundo */
         if ((uint32_t)(now - report_at) >= 1000U)
         {
             report_at = now;
 
-            PRINTF("t=%lu;THR=%u\r\n",
-                   (unsigned long)now,
-                   threshold);
+            PRINTF(
+                "t=%lu;Dmm=%lu;VALID=%u;THR=%u;FAULT=%u\r\n",
+                (unsigned long)now,
+                (unsigned long)mm,
+                valid ? 1U : 0U,
+                threshold,
+                fault ? 1U : 0U);
         }
     }
 }
