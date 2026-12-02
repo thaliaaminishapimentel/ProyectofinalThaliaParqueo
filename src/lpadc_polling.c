@@ -18,6 +18,7 @@
 #include "fsl_dac.h"
 #include "fsl_lpuart.h"
 #include "park_logic.h"
+#include "park_i2c.h"
 
 #define TRIG 1U
 #define LED_ALARM 31U
@@ -327,8 +328,8 @@ static void sonar_service(uint32_t now)
 
         if (p >= 100U && p <= 30000U)
         {
-            /* Temperatura provisional de 20 grados */
-            mm = park_distance(p, 2000);
+            /* Compensacion mediante temperatura real */
+            mm = park_distance(p, temp_centi);
 
             valid = true;
             failures = 0U;
@@ -414,7 +415,7 @@ static void pwm_set(unsigned d)
 
     pwm_last = d;
 
-    /* Control directo para valores extremos */
+    /* Control directo para los valores extremos */
     if (d == 0U || d == 100U)
     {
         GPIO_PinWrite(GPIO3, 12U, d == 100U);
@@ -629,7 +630,7 @@ static void send(const char *s)
     EnableIRQ(LPUART0_IRQn);
 }
 
-/* Generacion del reporte de telemetria */
+/* Generacion del reporte completo de telemetria */
 static void report(void)
 {
     char s[160];
@@ -637,11 +638,16 @@ static void report(void)
     (void)snprintf(
         s,
         sizeof(s),
-        "t=%lu;Dmm=%lu;VALID=%u;THR=%u;MODE=%s;ALARM=%u;DAC=%u\r\n",
+        "t=%lu;Dmm=%lu;VALID=%u;THR=%u;"
+        "TEMPc100=%ld;TEMP_OK=%u;LCD=%u;"
+        "MODE=%s;ALARM=%u;DAC=%u\r\n",
         (unsigned long)ms,
         (unsigned long)mm,
         valid ? 1U : 0U,
         threshold,
+        (long)temp_centi,
+        temp_ok ? 1U : 0U,
+        lcd_ok ? 1U : 0U,
         mode(),
         alarm ? 1U : 0U,
         valid ? park_dac(mm) : 0U);
@@ -803,10 +809,12 @@ int main(void)
 {
     BOARD_InitHardware();
 
+    /* Inicializacion de perifericos */
     adc_init();
     uart_init();
     timers_init();
     dac_init();
+    bus_init();
 
     /* Configuracion de interrupcion SW2 */
     GPIO_GpioClearInterruptFlags(
@@ -821,6 +829,7 @@ int main(void)
 
     uint32_t report_at = 0U;
 
+    /* Bucle principal de tareas periodicas */
     for (;;)
     {
         uint32_t now = ms;
@@ -831,7 +840,15 @@ int main(void)
         uart_service();
         outputs();
 
-        /* Telemetria cada segundo */
+        /* Actualizacion de temperatura y pantalla LCD */
+        bus_service(
+            now,
+            mm,
+            threshold,
+            mode(),
+            valid);
+
+        /* Telemetria completa cada segundo */
         if ((uint32_t)(now - report_at) >= 1000U)
         {
             report_at = now;
