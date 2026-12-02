@@ -17,6 +17,7 @@
 #include "park_logic.h"
 
 #define TRIG 1U
+#define LED_ALARM 31U
 
 /* Variables de temporizacion */
 static volatile uint32_t ms;
@@ -27,7 +28,10 @@ static volatile uint8_t echo_state;
 
 static uint32_t mm, ping_at;
 static unsigned failures;
-static bool valid, fault;
+static bool valid, fault, alarm;
+
+/* Variables de control PWM */
+static unsigned pwm_last = 101U;
 
 /* Variables del ADC */
 static uint32_t adc_sum;
@@ -137,6 +141,29 @@ static void timers_init(void)
 
     EnableIRQ(CTIMER0_IRQn);
     CTIMER_StartTimer(CTIMER0);
+
+    /* CTIMER1: generacion de PWM para el LED blanco */
+    CLOCK_AttachClk(kFRO_HF_to_CTIMER1);
+    CLOCK_SetClockDiv(kCLOCK_DivCTIMER1, 1U);
+
+    RESET_ReleasePeripheralReset(
+        kCTIMER1_RST_SHIFT_RSTn);
+
+    CTIMER_GetDefaultConfig(&c);
+    CTIMER_Init(CTIMER1, &c);
+
+    /* Configuracion de PWM a 1 kHz */
+    (void)CTIMER_SetupPwm(
+        CTIMER1,
+        kCTIMER_Match_3,
+        kCTIMER_Match_2,
+        25U,
+        1000U,
+        CLOCK_GetCTimerClkFreq(1U),
+        false);
+
+    CTIMER_StartTimer(CTIMER1);
+
 }
 
 /* Inicializacion del ADC1 */
@@ -316,8 +343,90 @@ static void sonar_service(uint32_t now)
     }
 }
 
+/* Actualizacion del ciclo de trabajo PWM */
+static void pwm_set(unsigned d)
+{
+    if (d == pwm_last)
+    {
+        return;
+    }
+
+    pwm_last = d;
+
+    /* Control directo para los valores extremos */
+    if (d == 0U || d == 100U)
+    {
+        GPIO_PinWrite(GPIO3, 12U, d == 100U);
+
+        Park_PwmMux(0);
+    }
+    else
+    {
+        /* Actualizacion del ciclo de trabajo */
+        (void)CTIMER_UpdatePwmDutycycle(
+            CTIMER1,
+            kCTIMER_Match_3,
+            kCTIMER_Match_2,
+            (uint8_t)d);
+
+        Park_PwmMux(1);
+    }
+}
+
+/* Control de las alertas visuales */
+static void outputs(void)
+{
+    /* LED rojo con histeresis de 5 cm */
+    alarm = !fault && valid &&
+            park_alarm(alarm, mm, threshold);
+
+    GPIO_PinWrite(
+        GPIO3, LED_ALARM, alarm ? 1U : 0U);
+
+    /* Intensidad del LED blanco segun distancia */
+    pwm_set(
+        fault ? 0U : valid ? park_duty(mm) : 0U);
+}
+
 /* Programa principal */
+
 int main(void)
+{
+    BOARD_InitHardware();
+
+    adc_init();
+    timers_init();
+
+    uint32_t report_at = 0U;
+
+    PRINTF("ParkSense iniciado\r\n");
+
+    for (;;)
+    {
+        uint32_t now = ms;
+
+        sonar_service(now);
+        adc_service(now);
+        outputs();
+
+        /* Reporte periodico del sistema */
+        if ((uint32_t)(now - report_at) >= 1000U)
+        {
+            report_at = now;
+
+            PRINTF(
+                "t=%lu;Dmm=%lu;VALID=%u;THR=%u;FAULT=%u;ALARM=%u;PWM=%u\r\n",
+                (unsigned long)now,
+                (unsigned long)mm,
+                valid ? 1U : 0U,
+                threshold,
+                fault ? 1U : 0U,
+                alarm ? 1U : 0U,
+                pwm_last);
+        }
+    }
+}
+
 {
     BOARD_InitHardware();
 
