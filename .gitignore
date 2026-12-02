@@ -1,0 +1,45 @@
+
+# Build directories
+build/
+build_*/
+out/
+Debug/
+Release/
+cmake-build-*/
+
+# CMake generated files
+CMakeFiles/
+CMakeCache.txt
+cmake_install.cmake
+compile_commands.json
+CMakeUserPresets.json
+.ninja_deps
+.ninja_log
+build.ninja
+
+# Compiled binaries
+*.o
+*.obj
+*.elf
+*.axf
+*.hex
+*.bin
+*.map
+*.a
+*.d
+
+# Local IDE configuration
+.vscode/
+.idea/
+.settings/
+.history/
+
+# Temporary and log files
+*.log
+*.tmp
+*.bak
+
+# Operating system files
+.DS_Store
+Thumbs.db
+desktop.ini
