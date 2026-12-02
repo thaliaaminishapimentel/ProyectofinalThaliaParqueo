@@ -14,6 +14,7 @@
 #include "fsl_lpadc.h"
 #include "fsl_gpio.h"
 #include "fsl_inputmux.h"
+#include "fsl_dac.h"
 #include "park_logic.h"
 
 #define TRIG 1U
@@ -163,7 +164,32 @@ static void timers_init(void)
         false);
 
     CTIMER_StartTimer(CTIMER1);
+}
 
+/* Inicializacion del convertidor DAC0 */
+static void dac_init(void)
+{
+    dac_config_t c;
+
+    CLOCK_AttachClk(kFRO12M_to_DAC0);
+    CLOCK_SetClockDiv(kCLOCK_DivDAC0, 1U);
+
+    RESET_ReleasePeripheralReset(
+        kDAC0_RST_SHIFT_RSTn);
+
+    /* Habilitacion de alimentacion analogica */
+    SPC0->ACTIVE_CFG1 |= 0x10U;
+
+    DAC_GetDefaultConfig(&c);
+
+    c.referenceVoltageSource =
+        kDAC_ReferenceVoltageSourceAlt1;
+
+    DAC_Init(DAC0, &c);
+    DAC_Enable(DAC0, true);
+
+    /* Voltaje inicial de salida */
+    DAC_SetData(DAC0, 0U);
 }
 
 /* Inicializacion del ADC1 */
@@ -188,6 +214,7 @@ static void adc_init(void)
 
     LPADC_Init(ADC1, &c);
 
+    /* Calibracion del ADC */
 #if defined(FSL_FEATURE_LPADC_HAS_CTRL_CALOFS) && FSL_FEATURE_LPADC_HAS_CTRL_CALOFS
     LPADC_DoOffsetCalibration(ADC1);
 #endif
@@ -197,6 +224,7 @@ static void adc_init(void)
     LPADC_DoAutoCalibration(ADC1);
 #endif
 
+    /* Configuracion del canal analogico 8 */
     LPADC_GetDefaultConvCommandConfig(&cmd);
 
     cmd.channelNumber = 8U;
@@ -205,6 +233,7 @@ static void adc_init(void)
 
     LPADC_SetConvCommandConfig(ADC1, 1U, &cmd);
 
+    /* Disparo de conversion por software */
     LPADC_GetDefaultConvTriggerConfig(&trig);
 
     trig.targetCommandId = 1U;
@@ -234,6 +263,7 @@ static void adc_service(uint32_t now)
             adc_pending = false;
             adc_sum += r.convValue;
 
+            /* Promedio de ocho muestras */
             if (++adc_n == 8U)
             {
                 threshold =
@@ -245,6 +275,7 @@ static void adc_service(uint32_t now)
         }
     }
 
+    /* Nueva conversion cada 12 ms */
     if (!adc_pending &&
         (uint32_t)(now - last) >= 12U)
     {
@@ -373,7 +404,7 @@ static void pwm_set(unsigned d)
     }
 }
 
-/* Control de las alertas visuales */
+/* Control de alertas visuales y salida analogica */
 static void outputs(void)
 {
     /* LED rojo con histeresis de 5 cm */
@@ -383,19 +414,30 @@ static void outputs(void)
     GPIO_PinWrite(
         GPIO3, LED_ALARM, alarm ? 1U : 0U);
 
-    /* Intensidad del LED blanco segun distancia */
+    /* Intensidad del LED blanco */
     pwm_set(
         fault ? 0U : valid ? park_duty(mm) : 0U);
+
+    /* Salida DAC proporcional a la distancia */
+    static unsigned last_dac = 4096U;
+
+    unsigned d = valid ? park_dac(mm) : 0U;
+
+    if (d != last_dac)
+    {
+        DAC_SetData(DAC0, d);
+        last_dac = d;
+    }
 }
 
 /* Programa principal */
-
 int main(void)
 {
     BOARD_InitHardware();
 
     adc_init();
     timers_init();
+    dac_init();
 
     uint32_t report_at = 0U;
 
@@ -415,46 +457,15 @@ int main(void)
             report_at = now;
 
             PRINTF(
-                "t=%lu;Dmm=%lu;VALID=%u;THR=%u;FAULT=%u;ALARM=%u;PWM=%u\r\n",
+                "t=%lu;Dmm=%lu;VALID=%u;THR=%u;FAULT=%u;ALARM=%u;PWM=%u;DAC=%u\r\n",
                 (unsigned long)now,
                 (unsigned long)mm,
                 valid ? 1U : 0U,
                 threshold,
                 fault ? 1U : 0U,
                 alarm ? 1U : 0U,
-                pwm_last);
-        }
-    }
-}
-
-{
-    BOARD_InitHardware();
-
-    adc_init();
-    timers_init();
-
-    uint32_t report_at = 0U;
-
-    PRINTF("ParkSense iniciado\r\n");
-
-    for (;;)
-    {
-        uint32_t now = ms;
-
-        sonar_service(now);
-        adc_service(now);
-
-        if ((uint32_t)(now - report_at) >= 1000U)
-        {
-            report_at = now;
-
-            PRINTF(
-                "t=%lu;Dmm=%lu;VALID=%u;THR=%u;FAULT=%u\r\n",
-                (unsigned long)now,
-                (unsigned long)mm,
-                valid ? 1U : 0U,
-                threshold,
-                fault ? 1U : 0U);
+                pwm_last,
+                valid ? park_dac(mm) : 0U);
         }
     }
 }
