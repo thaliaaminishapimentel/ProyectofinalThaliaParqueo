@@ -19,6 +19,7 @@
 
 #define TRIG 1U
 #define LED_ALARM 31U
+#define BUTTON 7U
 
 /* Variables de temporizacion */
 static volatile uint32_t ms;
@@ -30,6 +31,10 @@ static volatile uint8_t echo_state;
 static uint32_t mm, ping_at;
 static unsigned failures;
 static bool valid, fault, alarm;
+
+/* Variables del pulsador y estados */
+static volatile bool button_edge;
+static bool paused;
 
 /* Variables de control PWM */
 static unsigned pwm_last = 101U;
@@ -79,6 +84,22 @@ static void echo_cb(uint32_t flags)
 }
 
 static ctimer_callback_t capture_cb = echo_cb;
+
+/* Interrupcion GPIO del pulsador SW2 */
+void GPIO1_IRQHandler(void)
+{
+    uint32_t flags =
+        GPIO_GpioGetInterruptFlags(GPIO1);
+
+    GPIO_GpioClearInterruptFlags(GPIO1, flags);
+
+    if (flags & (1UL << BUTTON))
+    {
+        button_edge = true;
+    }
+
+    SDK_ISR_EXIT_BARRIER;
+}
 
 /* Configuracion de temporizadores */
 static void timers_init(void)
@@ -188,7 +209,6 @@ static void dac_init(void)
     DAC_Init(DAC0, &c);
     DAC_Enable(DAC0, true);
 
-    /* Voltaje inicial de salida */
     DAC_SetData(DAC0, 0U);
 }
 
@@ -404,19 +424,36 @@ static void pwm_set(unsigned d)
     }
 }
 
+/* Identificacion del estado actual */
+static const char *mode(void)
+{
+    if (fault)
+    {
+        return "FALLA";
+    }
+
+    if (paused)
+    {
+        return "PAUSA";
+    }
+
+    return "AUTO";
+}
+
 /* Control de alertas visuales y salida analogica */
 static void outputs(void)
 {
     /* LED rojo con histeresis de 5 cm */
-    alarm = !fault && valid &&
+    alarm = !paused && !fault && valid &&
             park_alarm(alarm, mm, threshold);
 
     GPIO_PinWrite(
         GPIO3, LED_ALARM, alarm ? 1U : 0U);
 
-    /* Intensidad del LED blanco */
+    /* Desactivacion del PWM en pausa o falla */
     pwm_set(
-        fault ? 0U : valid ? park_duty(mm) : 0U);
+        (paused || fault) ? 0U :
+        valid ? park_duty(mm) : 0U);
 
     /* Salida DAC proporcional a la distancia */
     static unsigned last_dac = 4096U;
@@ -430,6 +467,63 @@ static void outputs(void)
     }
 }
 
+/* Servicio del pulsador SW2 con antirrebote */
+static void button_service(uint32_t now)
+{
+    static bool stable;
+    static bool candidate;
+    static bool tracking = true;
+    static uint32_t changed;
+
+    /* Deteccion de un cambio mediante interrupcion */
+    if (button_edge)
+    {
+        button_edge = false;
+        tracking = true;
+    }
+
+    if (!tracking)
+    {
+        return;
+    }
+
+    /* Pulsador activo en nivel bajo */
+    bool pressed =
+        GPIO_PinRead(GPIO1, BUTTON) == 0U;
+
+    if (pressed != candidate)
+    {
+        candidate = pressed;
+        changed = now;
+    }
+
+    /* Validacion del estado durante 30 ms */
+    if ((uint32_t)(now - changed) >= 30U)
+    {
+        if (stable != candidate)
+        {
+            stable = candidate;
+
+            if (stable)
+            {
+                /* Recuperacion del estado de falla */
+                if (fault)
+                {
+                    fault = false;
+                    failures = 0U;
+                }
+                else
+                {
+                    /* Alternar entre AUTO y PAUSA */
+                    paused = !paused;
+                }
+            }
+        }
+
+        tracking = false;
+    }
+}
+
 /* Programa principal */
 int main(void)
 {
@@ -438,6 +532,15 @@ int main(void)
     adc_init();
     timers_init();
     dac_init();
+
+    /* Configuracion de interrupcion del pulsador SW2 */
+    GPIO_GpioClearInterruptFlags(
+        GPIO1, 1UL << BUTTON);
+
+    GPIO_SetPinInterruptConfig(
+        GPIO1, BUTTON, kGPIO_InterruptEitherEdge);
+
+    EnableIRQ(GPIO1_IRQn);
 
     uint32_t report_at = 0U;
 
@@ -449,6 +552,7 @@ int main(void)
 
         sonar_service(now);
         adc_service(now);
+        button_service(now);
         outputs();
 
         /* Reporte periodico del sistema */
@@ -457,12 +561,12 @@ int main(void)
             report_at = now;
 
             PRINTF(
-                "t=%lu;Dmm=%lu;VALID=%u;THR=%u;FAULT=%u;ALARM=%u;PWM=%u;DAC=%u\r\n",
+                "t=%lu;Dmm=%lu;VALID=%u;THR=%u;MODE=%s;ALARM=%u;PWM=%u;DAC=%u\r\n",
                 (unsigned long)now,
                 (unsigned long)mm,
                 valid ? 1U : 0U,
                 threshold,
-                fault ? 1U : 0U,
+                mode(),
                 alarm ? 1U : 0U,
                 pwm_last,
                 valid ? park_dac(mm) : 0U);
