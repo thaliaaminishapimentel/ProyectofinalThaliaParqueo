@@ -3,6 +3,8 @@
 
 #include <stdint.h>
 #include <stdbool.h>
+#include <stdio.h>
+#include <string.h>
 #include "board.h"
 #include "app.h"
 #include "pin_mux.h"
@@ -10,11 +12,11 @@
 #include "fsl_clock.h"
 #include "fsl_reset.h"
 #include "fsl_ctimer.h"
-#include "fsl_debug_console.h"
 #include "fsl_lpadc.h"
 #include "fsl_gpio.h"
 #include "fsl_inputmux.h"
 #include "fsl_dac.h"
+#include "fsl_lpuart.h"
 #include "park_logic.h"
 
 #define TRIG 1U
@@ -34,16 +36,24 @@ static bool valid, fault, alarm;
 
 /* Variables del pulsador y estados */
 static volatile bool button_edge;
-static bool paused;
+static bool paused, manual;
 
 /* Variables de control PWM */
 static unsigned pwm_last = 101U;
+static unsigned manual_duty = 25U;
 
 /* Variables del ADC */
 static uint32_t adc_sum;
 static unsigned adc_n;
 static unsigned threshold = 30U;
 static bool adc_pending;
+
+/* Buffers circulares de comunicacion UART */
+static volatile uint16_t rh, rt, th, tt;
+static volatile bool overflow;
+
+static uint8_t rx[256];
+static uint8_t tx[512];
 
 /* Interrupcion periodica de 1 ms */
 static void tick(uint32_t flags)
@@ -164,7 +174,7 @@ static void timers_init(void)
     EnableIRQ(CTIMER0_IRQn);
     CTIMER_StartTimer(CTIMER0);
 
-    /* CTIMER1: generacion de PWM para el LED blanco */
+    /* CTIMER1: generacion de PWM */
     CLOCK_AttachClk(kFRO_HF_to_CTIMER1);
     CLOCK_SetClockDiv(kCLOCK_DivCTIMER1, 1U);
 
@@ -404,7 +414,7 @@ static void pwm_set(unsigned d)
 
     pwm_last = d;
 
-    /* Control directo para los valores extremos */
+    /* Control directo para valores extremos */
     if (d == 0U || d == 100U)
     {
         GPIO_PinWrite(GPIO3, 12U, d == 100U);
@@ -437,22 +447,28 @@ static const char *mode(void)
         return "PAUSA";
     }
 
+    if (manual)
+    {
+        return "MANUAL";
+    }
+
     return "AUTO";
 }
 
 /* Control de alertas visuales y salida analogica */
 static void outputs(void)
 {
-    /* LED rojo con histeresis de 5 cm */
-    alarm = !paused && !fault && valid &&
-            park_alarm(alarm, mm, threshold);
+    /* LED rojo activo solamente en modo automatico */
+    alarm = !paused && !fault && !manual &&
+            valid && park_alarm(alarm, mm, threshold);
 
     GPIO_PinWrite(
         GPIO3, LED_ALARM, alarm ? 1U : 0U);
 
-    /* Desactivacion del PWM en pausa o falla */
+    /* Control del PWM segun el estado actual */
     pwm_set(
         (paused || fault) ? 0U :
+        manual ? manual_duty :
         valid ? park_duty(mm) : 0U);
 
     /* Salida DAC proporcional a la distancia */
@@ -475,7 +491,6 @@ static void button_service(uint32_t now)
     static bool tracking = true;
     static uint32_t changed;
 
-    /* Deteccion de un cambio mediante interrupcion */
     if (button_edge)
     {
         button_edge = false;
@@ -506,7 +521,6 @@ static void button_service(uint32_t now)
 
             if (stable)
             {
-                /* Recuperacion del estado de falla */
                 if (fault)
                 {
                     fault = false;
@@ -514,7 +528,6 @@ static void button_service(uint32_t now)
                 }
                 else
                 {
-                    /* Alternar entre AUTO y PAUSA */
                     paused = !paused;
                 }
             }
@@ -524,16 +537,278 @@ static void button_service(uint32_t now)
     }
 }
 
+/* Inicializacion de la comunicacion UART */
+static void uart_init(void)
+{
+    lpuart_config_t c;
+
+    LPUART_GetDefaultConfig(&c);
+
+    c.baudRate_Bps = 115200U;
+    c.parityMode = kLPUART_ParityDisabled;
+    c.stopBitCount = kLPUART_OneStopBit;
+
+    c.enableTx = true;
+    c.enableRx = true;
+
+    LPUART_Init(
+        LPUART0, &c, BOARD_DEBUG_UART_CLK_FREQ);
+
+    LPUART_EnableInterrupts(
+        LPUART0,
+        kLPUART_RxDataRegFullInterruptEnable);
+
+    EnableIRQ(LPUART0_IRQn);
+}
+
+/* Interrupcion de transmision y recepcion UART */
+void LPUART0_IRQHandler(void)
+{
+    uint32_t f =
+        LPUART_GetStatusFlags(LPUART0);
+
+    /* Recepcion de caracteres */
+    if (f & kLPUART_RxDataRegFullFlag)
+    {
+        uint8_t b = LPUART_ReadByte(LPUART0);
+
+        uint16_t n = (rh + 1U) % 256U;
+
+        if (n != rt)
+        {
+            rx[rh] = b;
+            rh = n;
+        }
+        else
+        {
+            overflow = true;
+        }
+    }
+
+    /* Transmision de caracteres pendientes */
+    if (f & kLPUART_TxDataRegEmptyFlag)
+    {
+        if (tt != th)
+        {
+            LPUART_WriteByte(LPUART0, tx[tt]);
+
+            tt = (tt + 1U) % 512U;
+        }
+        else
+        {
+            LPUART_DisableInterrupts(
+                LPUART0,
+                kLPUART_TxDataRegEmptyInterruptEnable);
+        }
+    }
+
+    SDK_ISR_EXIT_BARRIER;
+}
+
+/* Envio no bloqueante de mensajes */
+static void send(const char *s)
+{
+    size_t n = strlen(s);
+
+    DisableIRQ(LPUART0_IRQn);
+
+    if (n <= (tt + 512U - th - 1U) % 512U)
+    {
+        while (*s)
+        {
+            tx[th] = (uint8_t)*s++;
+
+            th = (th + 1U) % 512U;
+        }
+
+        LPUART_EnableInterrupts(
+            LPUART0,
+            kLPUART_TxDataRegEmptyInterruptEnable);
+    }
+
+    EnableIRQ(LPUART0_IRQn);
+}
+
+/* Generacion del reporte de telemetria */
+static void report(void)
+{
+    char s[160];
+
+    (void)snprintf(
+        s,
+        sizeof(s),
+        "t=%lu;Dmm=%lu;VALID=%u;THR=%u;MODE=%s;ALARM=%u;DAC=%u\r\n",
+        (unsigned long)ms,
+        (unsigned long)mm,
+        valid ? 1U : 0U,
+        threshold,
+        mode(),
+        alarm ? 1U : 0U,
+        valid ? park_dac(mm) : 0U);
+
+    send(s);
+}
+
+/* Interpretacion de comandos seriales */
+static void command(char *s)
+{
+    if (!strcmp(s, "STATUS"))
+    {
+        report();
+        return;
+    }
+
+    if (!strcmp(s, "START"))
+    {
+        paused = false;
+    }
+    else if (!strcmp(s, "STOP"))
+    {
+        paused = true;
+    }
+    else if (!strcmp(s, "RESET"))
+    {
+        fault = false;
+        failures = 0U;
+        paused = false;
+    }
+    else if (!strcmp(s, "MODE AUTO"))
+    {
+        manual = false;
+    }
+    else if (!strcmp(s, "MODE MANUAL"))
+    {
+        manual = true;
+    }
+    else if (!strncmp(s, "DUTY ", 5U))
+    {
+        unsigned n = 0U;
+        const char *p = s + 5;
+
+        /* El comando DUTY requiere modo manual */
+        if (!manual || !*p)
+        {
+            send("ERR\r\n");
+            return;
+        }
+
+        /* Validacion del valor numerico */
+        while (*p)
+        {
+            if (*p < '0' || *p > '9' || n > 100U)
+            {
+                send("ERR\r\n");
+                return;
+            }
+
+            n = n * 10U + (unsigned)(*p++ - '0');
+        }
+
+        if (n > 100U)
+        {
+            send("ERR\r\n");
+            return;
+        }
+
+        manual_duty = n;
+    }
+    else if (!strcmp(s, "HELP"))
+    {
+        send(
+            "STATUS START STOP RESET MODE AUTO "
+            "MODE MANUAL DUTY 0..100\r\n");
+
+        return;
+    }
+    else
+    {
+        /* Comando desconocido */
+        send("ERR\r\n");
+        return;
+    }
+
+    /* Confirmacion de comando valido */
+    send("OK\r\n");
+}
+
+/* Procesamiento de caracteres recibidos */
+static void uart_service(void)
+{
+    static char line[64];
+    static unsigned n;
+    static bool drop, cr;
+
+    unsigned budget = 64U;
+
+    /* Recuperacion ante desbordamiento */
+    if (overflow)
+    {
+        DisableIRQ(LPUART0_IRQn);
+
+        overflow = false;
+        rt = rh;
+
+        EnableIRQ(LPUART0_IRQn);
+
+        drop = true;
+    }
+
+    while (rt != rh && budget--)
+    {
+        char c = (char)rx[rt];
+
+        rt = (rt + 1U) % 256U;
+
+        /* Evitar doble procesamiento de CRLF */
+        if (c == '\n' && cr)
+        {
+            cr = false;
+            continue;
+        }
+
+        cr = c == '\r';
+
+        /* Deteccion del final de comando */
+        if (c == '\n' || c == '\r')
+        {
+            if (drop)
+            {
+                send("ERR OVERFLOW\r\n");
+            }
+            else if (n)
+            {
+                line[n] = '\0';
+                command(line);
+            }
+
+            n = 0U;
+            drop = false;
+        }
+        else if (!drop)
+        {
+            if (n < 63U)
+            {
+                line[n++] = c;
+            }
+            else
+            {
+                drop = true;
+            }
+        }
+    }
+}
+
 /* Programa principal */
 int main(void)
 {
     BOARD_InitHardware();
 
     adc_init();
+    uart_init();
     timers_init();
     dac_init();
 
-    /* Configuracion de interrupcion del pulsador SW2 */
+    /* Configuracion de interrupcion SW2 */
     GPIO_GpioClearInterruptFlags(
         GPIO1, 1UL << BUTTON);
 
@@ -542,9 +817,9 @@ int main(void)
 
     EnableIRQ(GPIO1_IRQn);
 
-    uint32_t report_at = 0U;
+    send("ParkSense listo. HELP\r\n");
 
-    PRINTF("ParkSense iniciado\r\n");
+    uint32_t report_at = 0U;
 
     for (;;)
     {
@@ -553,23 +828,15 @@ int main(void)
         sonar_service(now);
         adc_service(now);
         button_service(now);
+        uart_service();
         outputs();
 
-        /* Reporte periodico del sistema */
+        /* Telemetria cada segundo */
         if ((uint32_t)(now - report_at) >= 1000U)
         {
             report_at = now;
-
-            PRINTF(
-                "t=%lu;Dmm=%lu;VALID=%u;THR=%u;MODE=%s;ALARM=%u;PWM=%u;DAC=%u\r\n",
-                (unsigned long)now,
-                (unsigned long)mm,
-                valid ? 1U : 0U,
-                threshold,
-                mode(),
-                alarm ? 1U : 0U,
-                pwm_last,
-                valid ? park_dac(mm) : 0U);
+            report();
         }
     }
 }
+
