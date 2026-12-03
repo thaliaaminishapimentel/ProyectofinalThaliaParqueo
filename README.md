@@ -1,111 +1,76 @@
+# ParkSense — Sistema de asistencia de estacionamiento
 
-# ParkSense - Sistema de asistencia de estacionamiento
+ParkSense es un prototipo académico de asistencia de estacionamiento desarrollado en C para la placa FRDM-MCXA156. Detecta obstáculos con un sensor ultrasónico HC-SR04, calcula su distancia con compensación térmica y genera alertas visuales mediante un LED rojo y un LED blanco de intensidad variable. El umbral de alarma se ajusta con un potenciómetro; una pantalla LCD muestra los datos locales, la UART permite supervisar y controlar el sistema, y el DAC entrega una tensión proporcional a la distancia válida.
 
-## Descripción
+**Estado del proyecto:** firmware definitivo compilado, programado y verificado funcionalmente en hardware. La validación final incluye mediciones de tensión con multímetro. El sistema integra GPIO, ADC, DAC, TIMER, UART, I2C y PWM en una sola aplicación bare-metal, sin RTOS, motor ni teclado matricial.
 
-ParkSense es un prototipo de asistencia de estacionamiento
-desarrollado en lenguaje C para la placa FRDM-MCXA156.
+## Objetivos
 
-El sistema detecta la proximidad de obstáculos mediante
-un sensor ultrasónico HC-SR04, procesa la distancia
-medida y proporciona alertas visuales al usuario.
+**Objetivo general:** implementar un sistema embebido de detección de proximidad que integre adquisición, procesamiento, temporización, comunicación y control de salidas.
 
-Incorpora un umbral de proximidad ajustable mediante
-un potenciómetro, compensación por temperatura,
-una pantalla LCD, comunicación serial y una salida
-analógica proporcional a la distancia.
+- Medir distancias mediante captura de hardware y compensación por temperatura.
+- Ajustar un umbral de alarma mediante ADC y aplicar histéresis.
+- Controlar dos LED mediante GPIO y PWM, con modos automático y manual.
+- Mostrar información en un LCD I2C y transmitir telemetría mediante UART.
+- Generar una salida analógica con DAC y gestionar fallas y recuperación.
+- Verificar el sistema con pruebas unitarias y funcionales en la placa.
 
-Este repositorio contiene la integración y documentación
-definitiva de un prototipo previamente probado en hardware.
+## Entorno y componentes
 
-## Objetivo general
-
-Desarrollar un sistema embebido de asistencia de
-estacionamiento mediante la integración de los periféricos
-del microcontrolador FRDM-MCXA156.
-
-## Objetivos específicos
-
-- Medir la distancia de obstáculos mediante un sensor ultrasónico.
-- Configurar el umbral de proximidad mediante una entrada analógica.
-- Implementar alertas visuales mediante GPIO y PWM.
-- Compensar el cálculo de distancia según la temperatura.
-- Visualizar información mediante una pantalla LCD I2C.
-- Implementar comunicación UART mediante interrupciones.
-- Generar una salida analógica proporcional a la distancia.
-- Implementar estados de funcionamiento y detección de fallas.
-- Verificar las funciones matemáticas mediante pruebas unitarias.
-
-## Tecnologías utilizadas
-
-| Tecnología | Descripción |
+| Elemento | Especificación |
 |---|---|
-| Microcontrolador | FRDM-MCXA156 |
+| Placa | NXP FRDM-MCXA156 |
 | Lenguaje | C |
 | SDK | MCUXpresso SDK 26.9.0 |
-| IDE | Visual Studio Code |
-| Extensión | MCUXpresso for VS Code |
-| Compilador | Arm GNU Toolchain |
-| Sistema de compilación | CMake |
-| Programador | MCU-Link / LinkServer |
-| Control de versiones | Git y GitHub |
+| IDE | Visual Studio Code + MCUXpresso for VS Code |
+| Compilación | Arm GNU Toolchain, CMake |
+| Programación | MCU-Link / LinkServer |
+| Componentes externos | HC-SR04, potenciómetro de 5 kΩ, LCD 16×2 con módulo I2C, LED rojo y blanco, resistencias, protoboard y cables |
+| Sensor integrado | P3T1755 |
+| Instrumento de prueba | Multímetro digital |
 
-## Componentes utilizados
-
-- FRDM-MCXA156.
-- Sensor ultrasónico HC-SR04.
-- Potenciómetro de 5 kΩ.
-- Pantalla LCD 16x2 con módulo I2C.
-- Sensor de temperatura P3T1755 integrado.
-- LED rojo de alarma.
-- LED blanco controlado por PWM.
-- Resistencias.
-- Protoboard.
-- Cables de conexión.
-- Cable USB.
-- Multímetro.
-
-## Arquitectura del sistema
+## Arquitectura
 
 ```mermaid
 flowchart TD
-    A[Sensor HC-SR04] --> B[CTIMER0]
-    C[Potenciómetro] --> D[ADC1]
-    E[Sensor P3T1755] --> F[LPI2C0]
-    G[Pulsador SW2] --> H[GPIO]
-    B --> I[FRDM-MCXA156]
-    D --> I
-    F --> I
-    H --> I
-    J[CTIMER2 - Base de tiempo] --> I
-    I --> K[GPIO - LED rojo]
-    I --> L[CTIMER1 - PWM LED blanco]
-    I --> M[DAC0 - Salida analógica]
-    I --> N[LPI2C0 - Pantalla LCD]
-    I <--> O[LPUART0 - Computador]
+    H[HC-SR04] --> C0[CTIMER0: captura ECHO]
+    P[Potenciómetro] --> A[ADC1]
+    T[P3T1755] --> I[I2C]
+    S[SW2] --> G[GPIO e interrupción]
+    C0 --> M[FRDM-MCXA156: procesamiento y estados]
+    A --> M
+    I --> M
+    G --> M
+    C2[CTIMER2: tick 1 ms] --> M
+    M --> H
+    M --> R[GPIO: LED rojo]
+    M --> W[CTIMER1: PWM LED blanco]
+    M --> D[DAC0: tensión analógica]
+    M --> L[I2C: LCD 16x2]
+    M <--> U[UART: computador]
 ```
 
-## Periféricos implementados
+## Periféricos y recursos
 
-| Periférico | Función |
+| Periférico | Configuración y función |
 |---|---|
-| GPIO | Control del LED rojo, señal TRIG y pulsador SW2 |
-| ADC1 | Lectura del potenciómetro |
-| DAC0 | Salida analógica proporcional a la distancia |
-| CTIMER0 | Captura de la señal ECHO |
-| CTIMER1 | Generación de PWM |
-| CTIMER2 | Base de tiempo de 1 ms |
-| LPUART0 | Comunicación serial mediante interrupciones |
-| LPI2C0 | Comunicación con el sensor de temperatura y LCD |
-| PWM | Regulación de intensidad del LED blanco |
+| GPIO | TRIG del HC-SR04, LED rojo, SW2 activo bajo con pull-up e interrupción por ambos flancos |
+| ADC1 | Canal 8, resolución alta de 16 bits, disparo por software cada 12 ms nominales, promedio de 8 muestras |
+| DAC0 | 12 bits; código 0–3723 proporcional a distancia de 0–300 cm |
+| CTIMER0 | Captura de ECHO por flancos; contador con resolución nominal de 1 µs |
+| CTIMER1 | PWM de 1 kHz, MAT2 como salida y MAT3 como período |
+| CTIMER2 | Interrupción periódica de 1 ms para organizar servicios |
+| LPUART0 | 115200 baudios, 8N1, interrupciones y búferes circulares RX de 256 bytes y TX de 512 bytes |
+| LPI2C0 | 100 kHz, transferencias no bloqueantes para temperatura y LCD |
+| PWM | Regulación de intensidad del LED blanco, 0–100 % |
 
-## Asignación de pines
+## Conexiones
 
 | Componente | Señal | Pin MCU | Conector |
 |---|---|---|---|
 | HC-SR04 | TRIG | P3_1 | J1-6 |
-| HC-SR04 | ECHO | P1_14 | J1-16 |
-| Potenciómetro | ADC1_A8 | P1_10 | J4-2 |
+| HC-SR04 | ECHO (divisor de tensión) | P1_14 | J1-16 |
+| Potenciómetro | ADC1_A8 | P1_10 | J4-2 (A0) |
 | LED rojo | GPIO | P3_31 | J1-10 |
 | LED blanco | PWM | P3_12 | J1-15 |
 | LCD | SDA | P0_16 | J2-18 |
@@ -114,218 +79,111 @@ flowchart TD
 | Pulsador SW2 | GPIO | P1_7 | Integrado |
 | UART | TX/RX | P0_2/P0_3 | MCU-Link |
 
-Consultar la documentación completa de las conexiones:
+Alimentar el HC-SR04 a 5 V, el potenciómetro a 3.3 V y el LCD a 3.3 V si es compatible. Mantener GND común y utilizar resistencias limitadoras para los LED. ECHO requiere un divisor de tensión; nunca aplicar 5 V directamente a las entradas del MCU. Verificar las etiquetas de la placa y la compatibilidad de los niveles I2C antes de energizar.
 
-[Conexiones físicas](docs/conexiones.md)
+Consultar [conexiones físicas y precauciones](docs/conexiones.md).
 
-## Funcionamiento del sistema
+## Funcionamiento
 
-### Medición de distancia
+### Medición de distancia y temperatura
 
-El sensor HC-SR04 genera una señal ECHO cuya duración
-depende del tiempo de vuelo de la onda ultrasónica.
+El firmware genera un pulso TRIG nominal de 12 µs cada 70 ms. CTIMER0 captura los flancos de subida y bajada de ECHO. La duración del pulso se convierte a distancia mediante:
 
-CTIMER0 captura los flancos ascendente y descendente
-de la señal con resolución nominal de 1 microsegundo.
+$$d = \frac{v\,t}{2}, \qquad v = 331.3 + 0.606T$$
 
-La distancia se calcula mediante:
+En esta ecuación, la distancia se expresa en metros si el tiempo está en segundos y la velocidad en m/s; T es la temperatura en °C. La implementación utiliza aritmética entera y reporta la distancia en milímetros. Se aceptan pulsos de 100 a 30 000 µs y se aplica un tiempo máximo de espera de 30 ms. La lectura térmica se realiza aproximadamente cada segundo, con respaldo de 20 °C si falla.
 
-$$d = \frac{v \cdot t}{2}$$
+### ADC y alarma visual
 
-Donde:
+El potenciómetro se conecta entre 3.3 V y GND; su cursor alimenta ADC1_A8. El firmware usa la referencia configurada por el SDK (`kLPADC_ReferenceVoltageAlt3`, cuando la característica está disponible) y el modo de resolución alta. Convierte el promedio de ocho muestras a un umbral entre 10 y 100 cm. La alarma se activa en AUTO cuando la medición es válida y la distancia es menor o igual al umbral. Una vez activa, permanece encendida mientras la distancia sea inferior al umbral más 5 cm. Por ejemplo, con límite de 30 cm se activa a 30 cm o menos y se desactiva al alcanzar 35 cm.
 
-- d: distancia al obstáculo.
-- v: velocidad del sonido.
-- t: tiempo de vuelo de la onda ultrasónica.
+### PWM
 
-La velocidad del sonido se compensa utilizando
-la temperatura medida por el sensor P3T1755:
+CTIMER1 genera PWM a 1 kHz. En AUTO, el ciclo de trabajo disminuye linealmente al aumentar la distancia hasta llegar a cero a 100 cm. Para los extremos de 0 y 100 %, el firmware conmuta el pin a GPIO y aplica el nivel correspondiente.
 
-$$v = 331.3 + 0.606T$$
-
-La velocidad se expresa en metros por segundo
-y la temperatura en grados Celsius.
-
-### Configuración del ADC
-
-El ADC1 realiza la lectura del potenciómetro
-mediante el canal analógico 8.
-
-Se utiliza un promedio de ocho muestras y un
-intervalo nominal de muestreo de 12 ms.
-
-El umbral de activación se establece entre
-10 y 100 centímetros.
-
-### Alarma visual
-
-El LED rojo se activa cuando la distancia
-es igual o inferior al umbral configurado.
-
-La alarma utiliza una histéresis de 5 centímetros.
-
-Por ejemplo, con un umbral de 30 cm:
-
-- La alarma se activa a 30 cm o menos.
-- Permanece activa por debajo de 35 cm.
-- Se desactiva al alcanzar 35 cm.
-
-### Control PWM
-
-El LED blanco modifica su intensidad de acuerdo
-con la proximidad del obstáculo.
-
-| Distancia | Ciclo de trabajo automático |
+| Distancia (relación teórica) | Ciclo de trabajo |
 |---|---:|
 | 0 cm | 100 % |
 | 25 cm | 75 % |
 | 50 cm | 50 % |
 | 75 cm | 25 % |
-| 100 cm o más | 0 % |
+| ≥100 cm | 0 % |
 
-La frecuencia PWM es de 1000 Hz.
+En MANUAL, el LED rojo permanece apagado y el usuario selecciona el brillo del LED blanco con `DUTY`. El valor manual inicial es 25 %.
 
-Los valores anteriores corresponden a la relación
-matemática implementada en el firmware.
+### DAC
 
-### Salida DAC
+La salida P2_2 (J2-9) representa la distancia mediante el código digital del DAC, con saturación en 3723 a partir de 300 cm. Para una referencia nominal de 3.3 V, el extremo superior corresponde aproximadamente a 3.0 V ideales. Si no hay una medición válida, el código se establece en cero. El DAC puede continuar entregando una salida proporcional a la distancia válida durante PAUSA o FALLA. La salida fue comprobada físicamente con un multímetro en la validación definitiva; se verificó la variación de tensión con la distancia, sin transcribir valores numéricos no disponibles.
 
-El DAC0 genera una salida analógica proporcional
-a la distancia medida.
+### I2C y pantalla LCD
 
-- Resolución: 12 bits.
-- Código digital utilizado: 0 a 3723.
-- Intervalo representado: 0 a 300 cm.
-- Saturación: 3723 para distancias iguales
-  o superiores a 300 cm.
-
-El comportamiento de la salida analógica
-se comprobó cualitativamente mediante un multímetro.
-
-### Comunicación I2C
-
-El sistema utiliza LPI2C0 a 100 kHz.
-
-| Dispositivo | Dirección I2C |
+| Dispositivo | Dirección |
 |---|---|
-| Sensor P3T1755 | 0x48 |
-| LCD, dirección inicial | 0x27 |
-| LCD, dirección alternativa | 0x3F |
+| P3T1755 integrado | 0x48 |
+| LCD (inicial) | 0x27 |
+| LCD (alternativa) | 0x3F |
 
-La temperatura se utiliza para compensar
-el cálculo de distancia.
-
-En ausencia de una lectura válida se utiliza
-una temperatura de respaldo de 20 °C.
-
-### Pantalla LCD
-
-La pantalla muestra la distancia, temperatura,
-modo de funcionamiento y umbral.
+La pantalla de 16×2 presenta distancia (cm), temperatura (°C), modo y límite. Si la distancia no es válida, muestra `D:---`. El servicio I2C realiza transferencias no bloqueantes, controla su finalización y reintenta la inicialización del LCD ante errores.
 
 Ejemplo ilustrativo:
 
-```
-D:  6 cm T:33
-AUTO LIM: 22
+```text
+D: 29 cm T:31
+AUTO LIM: 46
 ```
 
-## Estados de funcionamiento
+## Estados, temporización y fallas
 
-| Estado | Descripción |
+| Estado | Comportamiento |
 |---|---|
-| AUTO | Control automático de las alertas según distancia |
-| MANUAL | Control del PWM mediante comandos UART |
-| PAUSA | Alertas visuales desactivadas |
-| FALLA | Protección ante mediciones inválidas consecutivas |
+| AUTO | Alarma por umbral e histéresis; brillo proporcional a proximidad |
+| MANUAL | LED rojo apagado; PWM ajustado por UART |
+| PAUSA | Ambos LED apagados; continúan las mediciones, LCD, DAC y telemetría |
+| FALLA | Ambos LED apagados; se siguen intentando mediciones y se mantiene el reporte de diagnóstico |
 
-Durante la pausa se mantienen las mediciones
-y el procesamiento de información.
+El sistema inicia en AUTO, con umbral provisional de 30 cm hasta completar el primer promedio ADC. La prioridad de estados es FALLA > PAUSA > MANUAL > AUTO. SW2 alterna pausa/reanudación con antirrebote de 30 ms y permite limpiar la condición de falla. Tras cinco mediciones inválidas consecutivas, FALLA queda enclavada hasta `RESET` o una pulsación válida de SW2. Una medición válida posterior no elimina por sí sola ese estado. `RESET` limpia falla y pausa, pero no modifica la selección AUTO/MANUAL; `MODE AUTO` selecciona explícitamente el modo automático.
 
-El pulsador SW2 permite alternar entre pausa
-y funcionamiento, utilizando interrupciones GPIO
-y antirrebote por software de 30 ms.
-
-La condición de falla tiene prioridad sobre
-los demás estados.
-
-## Detección de fallas
-
-El firmware implementa los siguientes mecanismos:
-
-- Tiempo máximo de espera de ECHO de 30 ms.
-- Intervalo nominal entre mediciones de 70 ms.
-- Validación de la duración del pulso recibido.
-- Activación del estado FALLA después de cinco
-  mediciones inválidas consecutivas.
-- Desactivación de las alertas visuales en FALLA.
-- Recuperación mediante SW2 o el comando RESET.
-- Validación de comandos UART.
-- Detección de desbordamiento del búfer de recepción.
+El bucle principal ejecuta los servicios de distancia, ADC, pulsador, UART, salidas e I2C sin esperar comandos del usuario. Las interrupciones capturan eventos y mantienen la base temporal; el procesamiento de comandos ocurre fuera de ellas. Existe una espera breve de 12 µs para formar TRIG y las rutinas de inicialización/calibración del SDK.
 
 ## Comunicación UART
 
-Configuración:
-
-| Parámetro | Valor |
-|---|---|
-| Periférico | LPUART0 |
-| Velocidad | 115200 baudios |
-| Bits de datos | 8 |
-| Paridad | Ninguna |
-| Bits de parada | 1 |
-| Búfer RX | 256 bytes |
-| Búfer TX | 512 bytes |
-| Periodo de telemetría | 1000 ms |
-
-La transmisión y recepción utilizan interrupciones
-y búferes circulares.
-
-### Comandos disponibles
+Configurar el monitor serial a 115200 baudios, 8 bits de datos, sin paridad, un bit de parada y terminación CR, LF o CRLF. En las pruebas se utilizó COM3 (el puerto puede variar según el computador).
 
 | Comando | Función |
 |---|---|
-| HELP | Mostrar comandos disponibles |
-| STATUS | Solicitar telemetría |
-| START | Reanudar el funcionamiento |
-| STOP | Pausar las alertas visuales |
-| RESET | Limpiar la condición de falla y pausa |
-| MODE AUTO | Seleccionar modo automático |
-| MODE MANUAL | Seleccionar modo manual |
-| DUTY 0 | Establecer PWM al 0 % |
-| DUTY 50 | Establecer PWM al 50 % |
-| DUTY 100 | Establecer PWM al 100 % |
+| `HELP` | Listar los comandos disponibles |
+| `STATUS` | Solicitar un reporte inmediato |
+| `START` | Quitar la pausa, sin eliminar FALLA |
+| `STOP` | Pausar las alertas visuales |
+| `RESET` | Limpiar falla, contador de fallos y pausa |
+| `MODE AUTO` | Seleccionar control automático |
+| `MODE MANUAL` | Seleccionar control manual del PWM |
+| `DUTY n` | Ajustar el PWM manual, con n entero entre 0 y 100 |
 
-El comando DUTY admite valores enteros entre
-0 y 100 y requiere el modo MANUAL.
+Los comandos de control válidos responden `OK`; los inválidos, `ERR`. El receptor también detecta desbordamientos y responde `ERR OVERFLOW` al finalizar la línea descartada. Se emite telemetría cada 1000 ms.
 
-Los comandos válidos de control generan OK.
-Los comandos inválidos generan ERR.
+**Ejemplo real del firmware definitivo:**
 
-### Formato de telemetría
-
-Ejemplo ilustrativo:
-
-```
-t=1000;Dmm=481;VALID=1;THR=37;TEMPc100=3306;TEMP_OK=1;LCD=1;MODE=AUTO;ALARM=0;DAC=597
+```text
+t=108000;Dmm=291;VALID=1;THR=46;TEMPc100=3162;TEMP_OK=1;LCD=1;MODE=AUTO;ALARM=1;DAC=361
 ```
 
-| Campo | Descripción |
+| Campo | Significado |
 |---|---|
-| t | Tiempo transcurrido en milisegundos |
-| Dmm | Distancia en milímetros |
-| VALID | Validez de la medición |
-| THR | Umbral en centímetros |
-| TEMPc100 | Temperatura en centésimas de grado Celsius |
-| TEMP_OK | Estado de lectura del sensor de temperatura |
-| LCD | Estado de comunicación con la pantalla |
-| MODE | Modo de funcionamiento |
-| ALARM | Estado del LED rojo |
-| DAC | Código digital de salida del DAC |
+| t | Tiempo desde el arranque, en ms |
+| Dmm | Última distancia calculada, en mm |
+| VALID | 1 si la distancia es válida; 0 si no debe utilizarse Dmm |
+| THR | Umbral en cm |
+| TEMPc100 | Temperatura en centésimas de °C |
+| TEMP_OK | Estado de lectura térmica |
+| LCD | Estado de inicialización/comunicación del LCD |
+| MODE | Estado actual |
+| ALARM | Estado lógico del LED rojo |
+| DAC | Código digital del DAC, no voltaje medido |
 
 ## Organización del repositorio
 
-```
+```text
 ProyectofinalThaliaParqueo/
 ├── docs/
 │   ├── conexiones.md
@@ -346,187 +204,96 @@ ProyectofinalThaliaParqueo/
 └── README.md
 ```
 
-## Descripción de archivos
+`lpadc_polling.c` integra los periféricos y servicios; `hardware_init.c` inicializa el hardware y reloj; `pin_mux.c` configura los pines; `park_logic.h` concentra las funciones matemáticas; `park_i2c.h` implementa temperatura y LCD; `CMakeLists.txt` y `prj.conf` configuran la compilación y los componentes del SDK. Las pruebas de `tests/` se compilan independientemente del firmware.
 
-| Archivo | Función |
-|---|---|
-| lpadc_polling.c | Firmware principal e integración de periféricos |
-| hardware_init.c | Inicialización del hardware |
-| pin_mux.c | Configuración de pines |
-| pin_mux.h | Declaraciones de configuración de pines |
-| app.h | Encabezado de la aplicación |
-| park_logic.h | Funciones matemáticas y lógica de control |
-| park_i2c.h | Comunicación I2C, temperatura y LCD |
-| test_logic.c | Pruebas unitarias |
-| CMakeLists.txt | Configuración de compilación |
-| prj.conf | Dependencias y configuración del SDK |
-| conexiones.md | Documentación de conexiones físicas |
-| resultados.md | Documentación de pruebas y resultados |
+## Compilación y programación
 
-## Instrucciones de compilación
+1. Instalar VS Code, MCUXpresso for VS Code, MCUXpresso SDK 26.9.0, Arm GNU Toolchain, CMake y LinkServer.
+2. Clonar el repositorio mediante GitHub Desktop o ejecutar:
 
-### Requisitos
+   ```bash
+   git clone https://github.com/thaliaaminishapimentel/ProyectofinalThaliaParqueo.git
+   cd ProyectofinalThaliaParqueo
+   ```
 
-- Visual Studio Code.
-- MCUXpresso for VS Code.
-- MCUXpresso SDK 26.9.0.
-- Arm GNU Toolchain.
-- LinkServer.
-- CMake.
-- Git.
+3. En MCUXpresso for VS Code, elegir **Import Project** y seleccionar la carpeta del proyecto existente. Si la carpeta ya abierta impide importarla, cerrarla y repetir la importación desde la extensión.
+4. Asociar el SDK y la placa `frdmmcxa156`; seleccionar Arm GNU Toolchain y perfil Debug. El archivo CMake reutiliza la configuración de placa del SDK `driver_examples/lpadc/polling` mediante `PROJECT_BOARD_PORT_PATH`. No es necesario importar un ejemplo nuevo.
+5. Ejecutar **Build Project**. La compilación definitiva generó `parksense.elf` correctamente.
+6. Conectar el USB al puerto MCU-Link J21 y programar mediante **Debug Project** / LinkServer. Si el depurador se detiene en `main()`, presionar F5 para continuar.
+7. Abrir el monitor serial, seleccionar el puerto COM correspondiente y enviar `HELP`, `RESET`, `MODE AUTO` y `STATUS` con un objeto frente al sensor.
 
-### Clonar el repositorio
+### Resultado real de compilación
 
-```bash
-git clone https://github.com/thaliaaminishapimentel/ProyectofinalThaliaParqueo.git
-cd ProyectofinalThaliaParqueo
-```
+La terminal registró 25/25 etapas de compilación, enlazado de `parksense.elf` y el mensaje `build finished successfully`.
 
-También puede clonarse mediante GitHub Desktop.
-
-### Configurar el proyecto
-
-1. Abrir la carpeta del repositorio en Visual Studio Code.
-2. Agregar el proyecto existente desde MCUXpresso for VS Code.
-3. Asociar el MCUXpresso SDK correspondiente.
-4. Seleccionar la placa frdmmcxa156.
-5. Seleccionar Arm GNU Toolchain.
-6. Configurar el perfil Debug.
-7. Ejecutar Build Project.
-
-El proyecto reutiliza la configuración de placa
-del SDK correspondiente a lpadc/polling mediante
-PROJECT_BOARD_PORT_PATH.
-
-No es necesario importar otro ejemplo para sustituir
-el código de este repositorio.
-
-### Programación del microcontrolador
-
-1. Conectar la placa mediante el puerto USB MCU-Link J21.
-2. Seleccionar la configuración de depuración.
-3. Programar el firmware utilizando LinkServer.
-4. Reanudar la ejecución si se detiene en main.
-5. Abrir el monitor serial.
-6. Configurar el puerto COM correspondiente a 115200, 8N1.
-7. Enviar HELP o STATUS.
-
-El nombre del archivo ejecutable depende de la
-configuración de compilación utilizada.
+| Región | Uso | Capacidad | Porcentaje |
+|---|---:|---:|---:|
+| m_interrupts | 420 B | 512 B | 82.03 % |
+| m_text | 38 444 B | 1 048 064 B | 3.67 % |
+| m_data | 4 728 B | 120 KB | 3.85 % |
+| m_sramx0 | 0 B | 8 KB | 0.00 % |
 
 ## Pruebas unitarias
 
-Las funciones matemáticas pueden verificarse en un
-computador con GCC, sin conectar el microcontrolador.
-
-Desde la raíz del repositorio:
+Ejecutar desde la raíz del repositorio con un compilador GCC de escritorio (no requiere placa):
 
 ```bash
 gcc -std=c11 -Wall -Wextra -Werror -pedantic -Isrc tests/test_logic.c -o test_logic
-```
-
-Ejecutar en Linux:
-
-```bash
 ./test_logic
 ```
 
-En Windows, si dispone de GCC:
+En Windows con GCC, ejecutar `gcc -std=c11 -Wall -Wextra -Werror -pedantic -Isrc tests/test_logic.c -o test_logic.exe` y después `.\test_logic.exe` en PowerShell.
 
-```powershell
-.\test_logic.exe
-```
+Resultado verificado con GCC 14.2.0 sobre las funciones y las aserciones publicadas:
 
-Resultado obtenido:
-
-```
+```text
 OK: 26 comprobaciones de ParkSense superadas.
 ```
 
-| Categoría | Comprobaciones | Superadas |
-|---|---:|---:|
-| Distancia y temperatura | 4 | 4 |
-| ADC | 3 | 3 |
-| PWM | 5 | 5 |
-| Alarma e histéresis | 8 | 8 |
-| DAC | 6 | 6 |
-| Total | 26 | 26 |
+| Categoría | Superadas |
+|---|---:|
+| Distancia y temperatura | 4/4 |
+| Conversión ADC | 3/3 |
+| PWM | 5/5 |
+| Alarma e histéresis | 8/8 |
+| DAC | 6/6 |
+| **Total** | **26/26** |
 
-Las pruebas unitarias se ejecutaron con GCC 14.2.0.
+## Validación física del firmware definitivo
 
-## Resultados de las pruebas físicas
-
-Durante el desarrollo del prototipo original se
-comprobó el funcionamiento de los principales
-periféricos de la FRDM-MCXA156.
+El firmware reorganizado de este repositorio se compiló, se programó en la FRDM-MCXA156 y se sometió a las pruebas de integración. Durante la comprobación se detectó un problema de funcionamiento asociado a la placa, corregido durante el ensayo. Posteriormente se confirmó el funcionamiento de todos los componentes y se realizaron mediciones de tensión con el multímetro.
 
 | Prueba funcional | Resultado |
 |---|---|
-| Compilación del prototipo original | Aprobado |
-| Programación del prototipo original | Aprobado |
-| Comunicación UART | Aprobado |
-| Sensor ultrasónico | Aprobado |
-| ADC y potenciómetro | Aprobado |
-| LED rojo | Aprobado |
-| LED blanco y PWM | Aprobado |
-| Sensor de temperatura | Aprobado |
-| Pantalla LCD | Aprobado |
-| Salida DAC | Aprobado |
-| Pulsador SW2 | Aprobado |
-| Comandos seriales | Aprobado |
+| UART: HELP y STATUS | Aprobada |
+| Estado general y telemetría | Aprobada |
+| Sensor ultrasónico | Aprobada |
+| Potenciómetro y ADC | Aprobada |
+| LED rojo | Aprobada |
+| Histéresis | Aprobada |
+| PWM automático | Aprobada |
+| PWM manual | Aprobada |
+| STOP y START | Aprobada |
+| Pulsador SW2 | Aprobada |
+| Sensor de temperatura | Aprobada |
+| Pantalla LCD | Aprobada |
+| Salida DAC medida con multímetro | Aprobada |
+| Comandos inválidos | Aprobada |
+| Detección y recuperación de fallas | Aprobada |
 
-### Alcance de la validación
+Las 15 pruebas funcionales anteriores fueron confirmadas por la persona que realizó el montaje. Los registros UART conservados incluyen 14 reportes consecutivos con `VALID=1`, `MODE=AUTO`, `TEMP_OK=1` y `LCD=1` tras `RESET`, con distancias de 281 a 296 mm y umbral de 46 cm. Se observaron también cambios del ADC entre 10 y 100 cm, activación del modo FALLA y recuperación mediante `RESET`.
 
-Las 12 comprobaciones funcionales corresponden
-al prototipo original probado físicamente.
+Las pruebas son funcionales, no una certificación metrológica. No se dispone de una tabla de valores numéricos medidos con el multímetro para incluirla en esta documentación; los códigos DAC de la telemetría no equivalen a voltajes medidos.
 
-Las 26 comprobaciones unitarias corresponden
-a las funciones matemáticas del repositorio definitivo.
-
-La compilación ARM y programación de la versión
-reorganizada requieren una verificación independiente.
-
-No se realizó una calibración metrológica de la
-distancia ni se registraron valores exactos
-de tensión del DAC.
-
-Consultar:
-
-[Resultados y validación](docs/resultados.md)
-
-## Precauciones eléctricas
-
-- Desconectar la alimentación antes de modificar el montaje.
-- Mantener todas las tierras en común.
-- No aplicar 5 V directamente a los pines del microcontrolador.
-- Utilizar un divisor de tensión para la señal ECHO.
-- Utilizar resistencias limitadoras de corriente en los LED.
-- Verificar la compatibilidad eléctrica del módulo LCD.
-- No conectar pull-ups de 5 V directamente al bus I2C.
-- Comprobar la polaridad de todos los componentes.
+Consultar [resultados y validación final](docs/resultados.md) para los registros y el alcance de las pruebas.
 
 ## Conclusión
 
-ParkSense integra los periféricos GPIO, ADC, DAC,
-TIMER, UART, I2C y PWM en una aplicación de
-asistencia de estacionamiento.
-
-El proyecto combina adquisición de señales,
-procesamiento de información, temporización,
-comunicación serial, generación de alertas visuales
-y una interfaz de visualización.
-
-Las pruebas funcionales del prototipo original
-y las comprobaciones matemáticas realizadas
-demuestran la viabilidad del sistema como
-proyecto académico de sistemas embebidos.
-
-ParkSense no constituye un sistema automotriz
-de seguridad certificado.
+ParkSense integra los siete tipos de recursos solicitados en un único firmware: GPIO, ADC, DAC, TIMER, UART, I2C y PWM. El sistema permite detectar proximidad, configurar el umbral, visualizar información, controlar las alertas, entregar una salida analógica y diagnosticar errores. La compilación, programación, pruebas funcionales y comprobaciones matemáticas confirman su funcionamiento como prototipo académico. No es un sistema de seguridad automotriz certificado.
 
 ## Referencias
 
-- [NXP Semiconductors](https://www.nxp.com/)
+- [NXP FRDM-MCXA156](https://www.nxp.com/FRDM-MCXA156)
 - [MCUXpresso SDK Examples](https://github.com/nxp-mcuxpresso/mcuxsdk-examples)
 - [Documentación MCUXpresso SDK](https://mcuxpresso.nxp.com/)
 - [Repositorio del segundo parcial](https://github.com/thaliaaminishapimentel/thaliaparcial2micro)
