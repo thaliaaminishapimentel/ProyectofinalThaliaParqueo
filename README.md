@@ -1,5 +1,8 @@
 # ParkSense — Sistema de asistencia de estacionamiento
 
+**Autora:** Thalia Aminisha Pimentel Suarez  
+**Matrícula:** 2025-0531
+
 ParkSense es un prototipo académico de asistencia de estacionamiento desarrollado en C para la placa FRDM-MCXA156. Detecta obstáculos con un sensor ultrasónico HC-SR04, calcula su distancia con compensación térmica y genera alertas visuales mediante un LED rojo y un LED blanco de intensidad variable. El umbral de alarma se ajusta con un potenciómetro; una pantalla LCD muestra los datos locales, la UART permite supervisar y controlar el sistema, y el DAC entrega una tensión proporcional a la distancia válida.
 
 **Estado del proyecto:** firmware definitivo compilado, programado y verificado funcionalmente en hardware. La validación final incluye mediciones de tensión con multímetro. El sistema integra GPIO, ADC, DAC, TIMER, UART, I2C y PWM en una sola aplicación bare-metal, sin RTOS, motor ni teclado matricial.
