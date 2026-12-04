@@ -1,7 +1,13 @@
 # ParkSense — Sistema de asistencia de estacionamiento
 
-**Autora:** Thalia Aminisha Pimentel Suarez  
-**Matrícula:** 2025-0531
+**Institución:** Instituto Tecnológico de Las Américas (ITLA)\
+**Asignatura:** Microcontroladores\
+**Estudiante:** Thalía Aminisha Pimentel\
+**Matrícula:** 2025-0531\
+**Repositorio:** [ProyectofinalThaliaParqueo](https://github.com/thaliaaminishapimentel/ProyectofinalThaliaParqueo)\
+**Lenguaje:** C\
+**Placa:** NXP FRDM-MCXA156\
+**Microcontrolador:** NXP MCXA156VLL (Arm Cortex-M33)
 
 ParkSense es un prototipo académico de asistencia de estacionamiento desarrollado en C para la placa FRDM-MCXA156. Detecta obstáculos con un sensor ultrasónico HC-SR04, calcula su distancia con compensación térmica y genera alertas visuales mediante un LED rojo y un LED blanco de intensidad variable. El umbral de alarma se ajusta con un potenciómetro; una pantalla LCD muestra los datos locales, la UART permite supervisar y controlar el sistema, y el DAC entrega una tensión proporcional a la distancia válida.
 
